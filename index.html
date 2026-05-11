@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/hands.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+
+<style>
+body {
+    margin: 0;
+    background: black;
+    overflow: hidden;
+}
+
+video {
+    display: none;
+}
+
+canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform: scaleX(-1);
+}
+</style>
+</head>
+
+<body>
+
+<video id="video" autoplay playsinline muted></video>
+<canvas id="canvas"></canvas>
+
+<script>
+const video = document.getElementById("video");
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+
+let strokes = [];
+let currentStroke = [];
+
+let lastX = null;
+let lastY = null;
+
+const hands = new Hands({
+    locateFile: (file) =>
+        `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/${file}`
+});
+
+hands.setOptions({
+    maxNumHands: 1,
+    modelComplexity: 0,
+    minDetectionConfidence: 0.5,
+    minTrackingConfidence: 0.5
+});
+
+hands.onResults(results => {
+
+    // clear screen
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    if (results.multiHandLandmarks) {
+
+        for (const landmarks of results.multiHandLandmarks) {
+
+            // finger position
+            let x = landmarks[8].x * canvas.width;
+            let y = landmarks[8].y * canvas.height;
+
+            // 🤏 pinch detection
+            let dx = landmarks[4].x - landmarks[8].x;
+            let dy = landmarks[4].y - landmarks[8].y;
+            let distance = Math.sqrt(dx * dx + dy * dy);
+
+            // pinch = draw
+            let isDrawing = distance < 0.07;
+
+            // ✋ open hand = erase
+            if (distance > 0.3) {
+                strokes = [];
+                continue;
+            }
+
+            // ✋ skeleton only
+            drawConnectors(ctx, landmarks, HAND_CONNECTIONS, {
+                color: "#00ffcc",
+                lineWidth: 1
+            });
+
+            // ✍️ DRAWING
+            if (isDrawing) {
+
+                // start new stroke
+                if (lastX === null) {
+
+                    lastX = x;
+                    lastY = y;
+
+                    currentStroke = [];
+                    strokes.push(currentStroke);
+                }
+
+                // smoothing
+                let smoothX = lastX * 0.8 + x * 0.2;
+                let smoothY = lastY * 0.8 + y * 0.2;
+
+                lastX = smoothX;
+                lastY = smoothY;
+
+                currentStroke.push({
+                    x: smoothX,
+                    y: smoothY
+                });
+
+                // performance limit
+                if (currentStroke.length > 60) {
+                    currentStroke.shift();
+                }
+
+                // small pointer
+                ctx.beginPath();
+                ctx.arc(x, y, 3, 0, Math.PI * 2);
+                ctx.fillStyle = "#00ffcc";
+                ctx.fill();
+
+            } else {
+
+                lastX = null;
+                lastY = null;
+            }
+        }
+    }
+
+    // ✍️ render strokes
+    ctx.strokeStyle = "#00ffcc";
+    ctx.lineWidth = 3;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    for (let stroke of strokes) {
+
+        ctx.beginPath();
+
+        for (let i = 0; i < stroke.length; i++) {
+
+            let p = stroke[i];
+
+            if (i === 0) {
+                ctx.moveTo(p.x, p.y);
+            } else {
+                ctx.lineTo(p.x, p.y);
+            }
+        }
+
+        ctx.stroke();
+    }
+});
+
+// camera
+const camera = new Camera(video, {
+    onFrame: async () => {
+        await hands.send({ image: video });
+    },
+    width: 256,
+    height: 192
+});
+
+camera.start();
+
+// full screen canvas
+function resizeCanvas() {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+}
+
+resizeCanvas();
+
+window.addEventListener("resize", resizeCanvas);
+
+</script>
+
+</body>
+</html>
